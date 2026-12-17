@@ -72,8 +72,8 @@ do $$ begin
   assert (select count(*) from public.plans) = 3, 'trois formules seulement';
   assert (select string_agg(statut || '=' || prix || '/' || taux, ' ' order by statut) from public.tarifs_offres)
          = 'monthly=200.00/0.0900 yearly=250.00/0.1200 yearly_builder=475.00/0.1400', 'tarifs par défaut 200 / 250 / 475';
-  assert (select count(*) from public.workshop_jours) = 7, 'le workshop a 7 jours (le jour 0 n''est pas une ligne)';
-  assert (select min(jour) || '-' || max(jour) from public.workshop_jours) = '1-7', 'les jours 1 à 7';
+  assert (select count(*) from public.workshop_jours) = 8, 'le workshop a 8 jours, de J0 à J7';
+  assert (select min(jour) || '-' || max(jour) from public.workshop_jours) = '0-7', 'les jours 0 à 7';
 end $$;
 
 \echo '--- 1. La page de vente dépose un lead (clé anon), avec son propre id'
@@ -269,29 +269,38 @@ do $$ begin
          = (select id from public.leads where email = 'camille@test.local'), 'la fiche élève pointe vers son lead';
 end $$;
 
-\echo '--- 7. L''élève, jour 1 : l''intro, puis le module 1 seulement'
+\echo '--- 7. L''élève, jour 0 : l''intro, puis le module 1 seulement'
 -- Des prompts de test (les vrais ne sont jamais dans le dépôt) : la base ne
 -- doit renvoyer que ceux des jours ouverts.
-update public.workshop_jours set prompt = 'PROMPT TEST J' || jour,
-       prompt_2 = case when jour in (1, 7) then 'PROMPT TEST J' || jour || ' BIS' end;
-update public.workshop_reglages set prompt_j0 = 'PROMPT TEST J0',
-       prompts_sos = '{"SOS_BUG": "PROMPT TEST SOS"}'::jsonb where id = 1;
+insert into public.workshop_prompts (jour, ordre, titre, a_coller_dans, texte)
+  select jour, 1, 'Prompt test', 'Base44', 'PROMPT TEST J' || jour || ' {{nom_studio}}' from public.workshop_jours;
+insert into public.workshop_prompts (jour, ordre, type, titre, texte) values (7, 2, 'manuel', 'À la main', 'ETAPE TEST J7');
+update public.workshop_reglages set prompt_j0 = 'PROMPT TEST J0' where id = 1;
 select pg_temp.etre('authenticated', :eleve);
 select public.mon_etat_workshop() as etat;
 select jour, titre, ouvert, ouvre_le is not null as compte_a_rebours from public.mon_workshop() where jour <= 3;
 do $$ begin
-  assert public.workshop_jour(auth.uid()) = 1, 'jour 1 dès l''inscription';
-  assert (select ouvert from public.mon_workshop() where jour = 1), 'le jour 1 est ouvert';
-  assert (select titre from public.mon_workshop() where jour = 1) = 'Jour 1 [À FOURNIR]', 'titre d''attente du jour 1';
-  assert not (select ouvert from public.mon_workshop() where jour = 2), 'le jour 2 attend minuit';
-  assert (select prompt || ' / ' || prompt_2 from public.mon_workshop() where jour = 1) = 'PROMPT TEST J1 / PROMPT TEST J1 BIS',
-    'les deux prompts du jour 1 sont lisibles';
-  assert (select count(*) from public.mon_workshop() where jour > 1 and (prompt is not null or prompt_2 is not null)) = 0,
-    'aucun prompt d''un jour fermé ne part dans le navigateur';
-  assert (select ouvre_le from public.mon_workshop() where jour = 2) is not null, 'le jour 2 a son compte à rebours';
-  assert (select prompt_j0 from public.workshop_reglages where id = 1) = 'PROMPT TEST J0', 'le jour 0 est ouvert à tous';
-  assert (select prompts_sos ->> 'SOS_BUG' from public.workshop_reglages where id = 1) = 'PROMPT TEST SOS',
-    'les secours sont ouverts à tous';
+  assert public.workshop_jour(auth.uid()) = 0, 'jour 0 dès la création du compte';
+  assert (select ouvert from public.mon_workshop() where jour = 0), 'le jour 0 est ouvert';
+  assert not (select ouvert from public.mon_workshop() where jour = 1), 'le jour 1 attend 24 h';
+  assert (select prompts -> 0 ->> 'texte' from public.mon_workshop() where jour = 0) = 'PROMPT TEST J0 {{nom_studio}}',
+    'le prompt du jour 0 est lisible, tel quel';
+  assert (select count(*) from public.mon_workshop() where jour > 0 and (prompts is not null or etapes is not null or video_url is not null)) = 0,
+    'rien d''un jour fermé ne part dans le navigateur';
+  assert (select count(*) from public.workshop_prompts) = 0, 'l''élève ne lit pas la table des prompts en direct';
+  assert (select ouvre_le from public.mon_workshop() where jour = 1)
+         = (select activated_at + interval '24 hours' from public.members where id = auth.uid()), 'le jour 1 s''ouvre à la création + 24 h';
+  assert (select prompt_j0 from public.workshop_reglages where id = 1) = 'PROMPT TEST J0', 'le prompt du jour 0 pour l''appel';
+  -- La fiche studio et l'avancement : chacun les siens.
+  insert into public.workshop_fiches (member_id, donnees, complete) values (auth.uid(), '{"nom_studio":"Studio Lumen"}', false);
+  insert into public.workshop_avancement (member_id, jour, cases, termine_at) values (auth.uid(), 0, '[0,1,2]', now());
+  assert (select termine from public.mon_workshop() where jour = 0), 'le jour 0 est terminé';
+  assert (select cases from public.mon_workshop() where jour = 0) = '[0,1,2]'::jsonb, 'les cases cochées reviennent';
+  begin
+    insert into public.workshop_fiches (member_id) values (gen_random_uuid());
+    raise exception 'la fiche d''un autre doit être refusée';
+  exception when insufficient_privilege or foreign_key_violation then null;
+  end;
   -- La capture du jour : de 0 à 7, rien au-delà.
   insert into public.workshop_captures (member_id, jour, file_path) values (auth.uid(), 0, auth.uid() || '/j0.png');
   begin
@@ -313,11 +322,11 @@ do $$ begin
 end $$;
 reset role;
 
-\echo '--- 8. Deux nuits plus tard (jour 3) : les 20 modules s''ouvrent'
-update public.members set activated_at = activated_at - interval '2 days' where id = :eleve;
+\echo '--- 8. 72 heures plus tard (jour 3) : les 20 modules s''ouvrent'
+update public.members set activated_at = activated_at - interval '3 days 1 hour' where id = :eleve;
 select pg_temp.etre('authenticated', :eleve);
 do $$ begin
-  assert public.workshop_jour(auth.uid()) = 3, 'jour 3 après deux minuits';
+  assert public.workshop_jour(auth.uid()) = 3, 'jour 3 après 72 heures';
   assert (select count(*) from public.my_modules() where unlocked and not is_intro) = 20,
     'Annuel Builder : les modules 1 à 20 ouverts au jour 3';
   assert (select count(*) from public.lessons l join public.modules m on m.id = l.module_id
@@ -331,8 +340,8 @@ update public.members set activated_at = activated_at - interval '20 days' where
 select pg_temp.etre('authenticated', :eleve);
 do $$ begin
   assert public.workshop_jour(auth.uid()) = 7, 'le workshop plafonne au jour 7';
-  assert (select count(*) from public.mon_workshop() where ouvert) = 7, 'les 7 jours ouverts';
-  assert (select prompt_2 from public.mon_workshop() where jour = 7) = 'PROMPT TEST J7 BIS', 'les deux prompts du jour 7';
+  assert (select count(*) from public.mon_workshop() where ouvert) = 8, 'les 8 jours ouverts, de J0 à J7';
+  assert (select jsonb_array_length(prompts) from public.mon_workshop() where jour = 7) = 2, 'le prompt et l''étape à la main du jour 7';
   assert (select count(*) from public.mon_workshop() where ouvre_le is not null) = 0, 'plus de compte à rebours';
 end $$;
 reset role;

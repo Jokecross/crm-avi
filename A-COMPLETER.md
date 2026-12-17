@@ -65,7 +65,7 @@
 ## L'équipe
 - [ ] Setters `[À FOURNIR : prénoms et adresses e-mail]` → `scripts/equipe.json` (copie de
       `equipe.exemple.json`, hors git).
-- [ ] Administrateurs `[À FOURNIR]` (l'adresse admin de Martin à confirmer).
+- [x] Administrateurs créés le 16/12 : Martin, Mathis, Hugo, Atef, Sirius, Nathan (`prenom.admin@loseless.agency`, mots de passe dans `scripts/comptes.csv`, hors git). Admin du CRM = admin de l'espace membre.
 - [ ] Horaires des setters `[À FOURNIR]` (la page merci annonce « un coach t'appelle »).
 - [ ] Un compte en vue réduite pour le client (onglets choisis) ? → `staff.vues`.
 
