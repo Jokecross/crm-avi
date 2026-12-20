@@ -6998,3 +6998,38 @@ select (select count(*) from public.workshop_jours)   as jours,
        (select count(*) from public.resources)        as ressources;
 
 notify pgrst, 'reload schema';
+
+-- =====================================================================
+--  COMMISSION FIXE PAR VENTE (décision de Martin, 20/12/2026)
+-- =====================================================================
+-- Les sales touchent un montant fixe par vente : 15 $ sur un Mensuel
+-- Builder, 20 $ sur un Annuel Starter, 50 $ sur un Annuel Builder.
+-- Quand commission_fixe est remplie, elle remplace prix × taux.
+alter table public.tarifs_offres
+  add column if not exists commission_fixe numeric(10,2) check (commission_fixe >= 0);
+
+update public.tarifs_offres set commission_fixe = 15 where statut = 'monthly'        and commission_fixe is null;
+update public.tarifs_offres set commission_fixe = 20 where statut = 'yearly'         and commission_fixe is null;
+update public.tarifs_offres set commission_fixe = 50 where statut = 'yearly_builder' and commission_fixe is null;
+
+create or replace function public.forcer_tarif()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.tarifs_offres%rowtype;
+begin
+  select * into t from public.tarifs_offres where statut = new.status::text;
+  new.cash_collecte := coalesce(t.prix, 0);
+  new.commission    := coalesce(t.commission_fixe, round(coalesce(t.prix, 0) * coalesce(t.taux, 0), 2));
+  return new;
+end;
+$$;
+
+-- Recalcule les ventes déjà enregistrées (le déclencheur fait le calcul).
+update public.leads set cash_collecte = cash_collecte
+ where status::text in ('monthly', 'yearly', 'yearly_builder');
+
+notify pgrst, 'reload schema';

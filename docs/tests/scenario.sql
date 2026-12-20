@@ -209,7 +209,7 @@ select first_name, status, cash_collecte, commission, closed_at is not null as v
   from public.leads where email = 'camille@test.local';
 do $$ begin
   assert (select cash_collecte from public.leads where email = 'camille@test.local') = 475, 'Annuel Builder = 475 $';
-  assert (select commission from public.leads where email = 'camille@test.local') = 66.50, 'commission 14 % = 66,50 $';
+  assert (select commission from public.leads where email = 'camille@test.local') = 50.00, 'commission fixe Annuel Builder = 50 $';
 end $$;
 select public.crm_stats(null, null, auth.uid(), 'formulaire', 'starter') as mes_chiffres;
 select public.classement_setters(:auj, :auj, 'starter') -> 'lignes' -> 0 as premier_du_classement;
@@ -359,7 +359,7 @@ update public.leads set status = 'yearly' where email = 'camille@test.local';
 do $$
 declare a json;
 begin
-  assert (select commission from public.leads where email = 'camille@test.local') = 30.00, 'Annuel Starter : 30 $';
+  assert (select commission from public.leads where email = 'camille@test.local') = 20.00, 'Annuel Starter : 20 $';
   a := public.creer_acces_espace((select id from public.leads where email = 'camille@test.local'));
   assert (a->>'deja_inscrit')::boolean, 'l''élève est déjà inscrit';
   assert a->>'plan_code' = 'annuel', 'yearly → annuel';
@@ -416,7 +416,7 @@ begin
   a := public.creer_acces_espace((select id from public.leads where email = 'lou@test.local'));
   assert a->>'plan_code' = 'annuel', 'yearly → annuel';
   update public.leads set status = 'monthly' where email = 'lou@test.local';
-  assert (select commission from public.leads where email = 'lou@test.local') = 18.00, 'Mensuel Builder : 18 $';
+  assert (select commission from public.leads where email = 'lou@test.local') = 15.00, 'Mensuel Builder : 15 $';
   b := public.creer_acces_espace((select id from public.leads where email = 'lou@test.local'));
   assert b->>'plan_code' = 'mensuel', 'monthly → mensuel';
   assert a->>'token' <> b->>'token', 'nouveau lien pour la nouvelle formule';
